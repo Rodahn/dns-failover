@@ -60,8 +60,9 @@ mechanism is ineffective against DHCP-supplied per-link DNS. Read
 | dead (`down`) | `192.168.8.2` | **off**, DNS still works |
 | back (`up`) | `192.168.8.8` | on again |
 
-The unit runs every 30 s and only acts on a state change. Detection latency is
-one probe timeout plus the timer interval.
+The unit runs every 30 s and only acts on a state change. Worst-case detection
+is one probe (up to ~6 s, see `KNOWN-ISSUES.md` 7) plus one timer interval —
+about 36 s before a host stops using a dead Pi-hole.
 
 ## Documentation map
 

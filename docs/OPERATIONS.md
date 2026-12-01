@@ -45,7 +45,10 @@ done
 ```
 
 Jacinda and Ferrias auto-suspend: wake them with the `wake-on-lan` skill (hosts
-`jacinda`, `ferrias`) and expect ~30–35 s. Record the date and result in
+`jacinda`, `ferrias`) and expect ~30–35 s. On Alexandria, prefer the local
+commands over the SSH hop (loopback SSH as `cat` is not guaranteed to be
+authorised); otherwise the `|| echo unreachable` branch will report the machine
+you are sitting on as down. Record the date and result in
 `agent_resources/data/hosts/host-<name>.yaml` and in the status table in
 `README.md`.
 
