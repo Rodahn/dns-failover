@@ -1,3 +1,30 @@
+# PROVENANCE — original project write-up
+
+This is the original `readme.md` from the first commit (2026-04-14), preserved
+verbatim below the line. It records the conversation with **Leo** (Brave's AI
+assistant, reportedly running Claude Haiku) that produced the script, service
+and timer, and the human reasoning behind it.
+
+It is **history, not documentation**. The operational docs supersede it, and
+several statements in it no longer hold:
+
+* The `sed 's/^DNS=/'` mechanism assumes an uncommented `DNS=` line and no
+  DHCP-supplied link DNS — neither is true on the reinstalled Ubuntu 26.04
+  hosts. See [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) 1–2.
+* The probe (`freya.lan.bastionestate.com`) is forwarded by Pi-hole to Unbound,
+  so it tests both resolvers, not just Pi-hole. See `KNOWN-ISSUES.md` 4.
+* "If Pi-hole responds: nameserver stays … if it doesn't: swaps nameserver in
+  `resolv.conf`" describes the non-systemd variant; on these hosts
+  `/etc/resolv.conf` is the `systemd-resolved` stub and must not be edited.
+* The plain `resolv.conf` variant below is **incomplete** — it ends after the
+  script with no service/timer/setup steps, and was never used.
+
+Current documents: [`../README.md`](../README.md),
+[`ARCHITECTURE.md`](ARCHITECTURE.md), [`DEPLOYMENT.md`](DEPLOYMENT.md),
+[`OPERATIONS.md`](OPERATIONS.md), [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md).
+
+---
+
 # Overview
 - a service with a timer, that gets around the failure of resolve,resolved to notice a DNS server like pihole has ceased responding and to failover to a new primary/alternate DNS server
 
