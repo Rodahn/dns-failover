@@ -117,13 +117,22 @@ server while the state file still says otherwise. A v2 should reconcile toward
 the desired state on every tick and use the state file only for transition
 logging (see `KNOWN-ISSUES.md` 5 and `DEPLOYMENT.md` §0).
 
-**ADR-004 — One server from DHCP, failover on the host.**
-DHCP (Kea) advertises a single DNS server so that filtering is deterministic;
-failover is the job of this unit. Advertising `.8.8` *and* `.8.2` was considered:
-`resolved` then falls back on its own, but selection between servers is
-non-deterministic, a `SERVFAIL` is still treated as success, and every failure
-costs a full timeout on each query. Trade-off accepted knowingly: non-Linux
-clients (phones, TVs) get no failover at all and simply break during an outage.
+**ADR-004 — Dual advertisement from DHCP; deterministic switch on the host.**
+Originally: advertise a single server (`.8.8`) so filtering is deterministic and
+failover is the unit's job. **Revised 2026-12-01:** the operator chose to
+advertise both servers (`192.168.8.8` primary, `192.168.8.2` secondary) so that
+clients which cannot run this tool get a native fallback. Consequences, accepted:
+
+* preference follows **list order**, so the order is load-bearing — the stored
+  value was `192.168.8.2,192.168.8.8` (the token field appends), `resolved` used
+  `.8.2`, and filtering stayed off;
+* there is no health check: the second server is tried only after a full client
+  timeout, and `SERVFAIL` counts as a live server;
+* the unit remains what makes failover proactive and deterministic rather than
+  stall-then-fall-through.
+
+Non-Linux clients get fallback only, no health check — which is the point of
+advertising both.
 
 **ADR-005 — Apply per link, not globally.**
 Because link DNS from DHCP takes precedence over global `DNS=`, the working
@@ -179,7 +188,8 @@ should not depend on this table — it should ask the routing table.)
 | Pi-hole local DNS | none — `hosts/custom.list` has no entries, so every `.lan` name is answered by Unbound, not by Pi-hole |
 | Blocklists | `gravity.db` 4.9 MB, refreshed 2026-11-29; test `doubleclick.net` → `0.0.0.0` |
 | Unbound | `192.168.8.2`, version `unbound 1.25.1`; authoritative for `lan.bastionestate.com` |
-| DHCP | Kea on OPNsense 26.1.11, two subnets: `192.168.8.0/24` → DNS `.8.2`, `192.168.2.0/24` → `192.168.2.241`; every subnet has `option_data_autocollect` set, so OPNsense substitutes the subnet's interface address on each Apply. Two switch reservations (`es208gp-bedroom` `.127`, `es208gp-garage` `.108`) carry their own option data pinning `.8.2`. |
+| DHCP | Kea on OPNsense 26.1.11, two subnets: `192.168.8.0/24` (id 1, pool `.12-.240`, lease 4000 s) and `192.168.2.0/24` (id 2). DNS option is per subnet in `option_data.domain_name_servers`; autocollect is now **off** on the LAN subnet, value `192.168.8.2,192.168.8.8` as of 2026-12-01 12:35 AEDT (unfiltered first — see ADR-004). Two switch reservations (`es208gp-bedroom` `.127`, `es208gp-garage` `.108`) pin their own `.8.2`. |
+| Kea control agent | `http://192.168.8.2:8050`, plain HTTP, **no authentication**, talks to `kea-dhcp4` over `/var/run/kea/kea4-ctrl-socket`. Runtime only: OPNsense regenerates `kea-dhcp4.conf` from `config.xml` on Apply. Recorded in `agent_resources` as `svc-kea-ctrl-agent`. |
 | Workstation resolver | `systemd-resolved` active, `/etc/resolv.conf` → stub `127.0.0.53`, link scopes from DHCP |
 | Firewall/network | see `agent_resources/data/hosts/host-opnsense.yaml`; anything requiring OPNsense changes is Tier 2 |
 

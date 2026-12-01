@@ -48,9 +48,10 @@ Fix (either):
 
 On a default Ubuntu 26.04 desktop the link gets its DNS from DHCP. Alexandria,
 Theophinia, Jacinda and Ferrias are all DHCP clients of Kea, which advertises
-`192.168.8.2` (`/usr/local/etc/kea/kea-dhcp4.conf`, global option data and
-per-subnet overrides). `resolvectl status` confirms `Current DNS Server:
-192.168.8.2` with link scope `+DefaultRoute`.
+`.8.8` and `.8.2` (per-subnet option data in `/usr/local/etc/kea/kea-dhcp4.conf`;
+stored as `.8.2,192.168.8.8`, i.e. unfiltered first, as of 2026-12-01).
+`resolvectl status` confirms link-scoped servers with `+DefaultRoute` and
+`Current DNS Server: 192.168.8.2`.
 
 Consequence: even with issue 1 fixed, the link's DHCP server wins for normal
 queries; the global value is only a fallback when no link has a default-route

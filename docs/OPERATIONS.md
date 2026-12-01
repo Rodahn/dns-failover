@@ -52,6 +52,31 @@ you are sitting on as down. Record the date and result in
 `agent_resources/data/hosts/host-<name>.yaml` and in the status table in
 `README.md`.
 
+### Router side: what DHCP advertises, and who holds which lease
+
+```sh
+# the stored option (what the GUI edits)
+ssh -i /home/cat/.ssh/cat root@192.168.8.2 \
+  "sh -c 'grep domain_name_servers /conf/config.xml'"
+
+# the generated Kea config (what is actually served)
+ssh -i /home/cat/.ssh/cat root@192.168.8.2 \
+  "sh -c 'grep -A2 domain-name-servers /usr/local/etc/kea/kea-dhcp4.conf | head'"
+
+# live lease and server state via the Kea control agent (no auth, LAN only)
+curl -s -m 5 -X POST -H 'Content-Type: application/json' \
+  -d '{"command":"lease4-get","service":["dhcp4"],"arguments":{"ip-address":"192.168.8.205"}}' \
+  http://192.168.8.2:8050/
+curl -s -m 5 -X POST -H 'Content-Type: application/json' \
+  -d '{"command":"status-get","service":["dhcp4"]}' http://192.168.8.2:8050/
+```
+
+The control agent is a **diagnostic and lease API, not a config path**: OPNsense
+regenerates `kea-dhcp4.conf` from `config.xml` on every Apply, so anything set
+there evaporates. Full record: `agent_resources/data/services/svc-kea-ctrl-agent.yaml`.
+Order in the DNS list is load-bearing — the first entry is what
+`systemd-resolved` uses as its current server.
+
 ## 2. What "normal" looks like
 
 * Pi-hole on TrueNAS answers on `192.168.8.8:53`; the container is

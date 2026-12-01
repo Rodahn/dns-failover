@@ -76,7 +76,7 @@ GUI: **Services → Kea DHCP → Kea DHCPv4 → Subnets** tab → edit the
 1. **DHCP option data** → untick **Auto collect option data** (the Routers /
    DNS / NTP fields become editable).
 2. **DNS servers** → `192.168.8.8` (type it and press Enter; it is a token
-   field, `allownew` is on).
+   field, `allownew` is on). **Order is preserved** — see the caveat below.
 3. **Routers (gateway)** → `192.168.8.2` — **required**. With autocollect off,
    an empty routers field means clients get **no default gateway**.
 4. **NTP servers** → `192.168.8.2` (autocollect was supplying it).
@@ -103,6 +103,22 @@ of the subnet: `es208gp-bedroom` (192.168.8.127) and `es208gp-garage`
 but if you want them to follow the subnet, clear *DNS servers* in their
 reservation (Kea → Kea DHCPv4 → Reservations) rather than duplicating the value.
 
+**Order matters, and the token field appends rather than prepends.** The value is
+stored as a comma-separated list in insertion order and copied verbatim into
+`kea-dhcp4.conf`. Adding `.8.8` to a field that already held `.8.2` produces
+`192.168.8.2,192.168.8.8` — the **unfiltered** server first, which is what
+happened on 2026-12-01. To put the filter first, remove both tokens (the `×` on
+each) and add them in the wanted order, then confirm:
+
+```sh
+grep domain_name_servers /conf/config.xml   # want: 192.168.8.8,192.168.8.2
+```
+
+Verified client behaviour with the wrong order (Alexandria, after
+`nmcli con up`): `Current DNS Server: 192.168.8.2`,
+`DNS Servers: 192.168.8.2 192.168.8.8`, and `doubleclick.net` resolved to a real
+address. `systemd-resolved` takes the first entry as its current server.
+
 Clients adopt it on their next DISCOVER, or at T1/T2 of the current lease —
 `valid-lifetime` is 4000 s, so up to ~33 min on a plain renewal. To force it on
 a desktop: `sudo nmcli con up <profile>` (brief re-DHCP).
@@ -115,14 +131,25 @@ touching the workstations**. It does not by itself restore failover — the unit
 still cannot switch a DHCP-supplied link server (issue 2), so Track B (or
 Track A's per-host `ignore-auto-dns`) is still needed for that.
 
-**2b — Kea advertises `192.168.8.8, 192.168.8.2`.**
-Dumb clients fall back natively at the cost of non-deterministic server choice
-(some clients will occasionally use `.8.2` and bypass filtering) and slower
-failover. Use only if losing DNS on non-Linux devices during an outage is
-unacceptable.
+**2b — Kea advertises both, filtered first (`.8.8, .8.2`) — chosen 2026-12-01.**
+Currently stored the other way round (`.8.2, .8.8`), so this is the state to fix,
+not to keep. What dual advertisement actually means to clients:
 
-**2c — leave `.8.2` (current).** No filtering anywhere; this project is then
-pointless. Listed so the option is visible, not recommended.
+* there is **no health check**: the client asks the first server and only tries
+  the second after that query has timed out or been refused;
+* `systemd-resolved` treats `SERVFAIL` as a completed transaction, so a
+  half-broken Pi-hole is still "alive" and is not skipped;
+* each failure costs a full client timeout (seconds) on the query that hits it;
+* preference is by list order, so whichever server is first is what the LAN
+  actually uses.
+
+It is a reasonable belt-and-braces for clients that cannot run this tool, but it
+is *not* the deterministic failover this project exists for: with the filter
+first, a dead Pi-hole means every lookup stalls before falling through, and the
+unit is still what makes the switch clean (Track B).
+
+**2c — leave the unfiltered server only (`192.168.8.2`).** No filtering anywhere;
+this project is then pointless. Listed so the option is visible, not recommended.
 
 Track A works with 2a/2b plus a per-host change (§3). Track B is designed for 2a.
 
