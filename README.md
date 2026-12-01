@@ -16,24 +16,15 @@ has died: Pi-hole is a container on a NAS that keeps answering on its IP, and
 
 | Fact | Value | How it was checked |
 |---|---|---|
-| Unit/timer installed on the four workstations | **No** — not restored after the Ubuntu 26.04 reinstalls | `systemctl is-enabled dns-failover.timer` on Alexandria + Theophinia (`not-found`); Jacinda/Ferrias asleep, not yet checked |
-| DNS servers advertised by DHCP | `192.168.8.8` then `192.168.8.2` (correct order since 12:55 AEDT) | `domain_name_servers` in `/conf/config.xml` and the generated `kea-dhcp4.conf` |
-| Which server a host actually uses | **Not deterministic.** Alexandria: `.8.8` (filtered). Theophinia: `.8.2` (unfiltered), unchanged after `resolvectl flush-caches` | `resolvectl status` + `dig doubleclick.net` on both, 2026-12-01 ~13:00 |
-| Filtering in effect | **Host-dependent** — works on Alexandria, not on Theophinia | same |
-| Does the shipped v1 script work on this baseline | **No** — it would log success and change nothing | [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md) issues 1–3 |
+| Script in the repo | **v2** — per-link `resolvectl`, validated answers, reconcile every run, `--check`/`--dry-run` | `dns-failover-check.sh`; tested on Alexandria |
+| Unit/timer installed on the four workstations | **No** — not restored after the Ubuntu 26.04 reinstalls | `systemctl is-enabled dns-failover.timer` on Alexandria + Theophinia (`not-found`) |
+| DHCP advertised DNS (transitional) | `192.168.8.8,192.168.8.2` — target is **`192.168.8.2` only** (the floor), with the unit promoting hosts to `.8.8` | `domain_name_servers` in `/conf/config.xml`; Kea generated config |
+| Filtering today | Host-dependent: Alexandria `.8.8` (filtered), Theophinia `.8.2` (unfiltered) | `resolvectl status` + `dig doubleclick.net` on both, 2026-12-01 ~13:00 |
+| v1 script (2026-04) | **Cannot work** on this baseline; v2 replaces it | [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md) 1–3 |
 
-So today: the reinstall is behind us but the fleet is still not reliably
-filtered, for two separate reasons:
-
-1. **The filtering path** — advertising both servers does not guarantee the
-   filtered one is used: identical DHCP data, yet `systemd-resolved` picks and
-   keeps a server of its own choosing (and the unfiltered one is ~5× faster, so
-   it is an attractive choice). A single advertised server is the only
-   deterministic answer — see ADR-004 in
-   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-2. **The failover path** — the v1 script cannot switch a DHCP-supplied link
-   server (issues 1–2), so installing it as-is restores nothing. It needs Track B
-   (per-link `resolvectl`) or Track A's per-host `ignore-auto-dns`.
+Design in one line: **DHCP advertises `.8.2` (always works, unfiltered); the unit
+promotes each host to `.8.8` while it resolves.** So a missing or broken unit
+costs filtering, never DNS — and non-Linux devices simply stay unfiltered.
 
 Read [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §0 before installing anything.
 
@@ -43,7 +34,7 @@ Read [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §0 before installing anything.
 
 ```
         LAN clients (desktops, phones, TVs)
-                 │  DNS (desired: 192.168.8.8 only)
+                 │  DHCP: .8.2 floor; unit promotes this host to .8.8
                  ▼
    ┌─────────────────────────────┐        ┌──────────────────────────────┐
    │ 192.168.8.8  TrueNAS Freya  │        │ 192.168.8.2  OPNsense        │
@@ -63,17 +54,24 @@ Read [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §0 before installing anything.
 * A workstation on the fallback keeps working but loses filtering. That is the
   intended trade: filtered, then functional, then broken.
 
-## How it behaves
+## How it behaves (v2)
 
-| Pi-hole | Host resolver | Filtering |
+Candidates are tried in order; the first whose answer matches wins:
+
+```
+.8.8 (Pi-hole, filtered)  →  .8.2 (Unbound, unfiltered floor)  →  [optional public]
+```
+
+| Reachable candidate | Host resolver | Filtering |
 |---|---|---|
-| answering (`up`) | `192.168.8.8` | on |
-| dead (`down`) | `192.168.8.2` | **off**, DNS still works |
-| back (`up`) | `192.168.8.8` | on again |
+| `.8.8` answers | `.8.8` (single server) | on |
+| `.8.8` dead, `.8.2` answers | `.8.2` | **off**, DNS still works |
+| `.8.8` back | `.8.8` | on again |
+| neither answers | left as-is, unit exits 2 | — (the gateway is gone) |
 
-The unit runs every 30 s and only acts on a state change. Worst-case detection
-is one probe (up to ~6 s, see `KNOWN-ISSUES.md` 7) plus one timer interval —
-about 36 s before a host stops using a dead Pi-hole.
+The unit reconciles every run rather than only on transitions, so a DHCP renewal
+that resets the link is corrected within one tick. Worst case is one 30 s
+interval plus ~2 s of probing.
 
 ## Documentation map
 
@@ -89,23 +87,26 @@ about 36 s before a host stops using a dead Pi-hole.
 ## Files in this repo
 
 ```
-dns-failover-check.sh     # the probe + switch logic (installed to /usr/local/bin)
-dns-failover.service      # oneshot unit running the script
-dns-failover.timer        # 30 s timer
+dns-failover-check.sh      # the logic (v2), installed to /usr/local/bin
+dns-failover.conf.example  # candidate chain + timeouts (/etc/dns-failover.conf)
+dns-failover.service       # oneshot unit running the script
+dns-failover.timer         # 30 s timer
 ```
 
-These are the working copies. The installed copies live in
-`/usr/local/bin/dns-failover-check.sh` and `/etc/systemd/system/`.
+Installed copies live in `/usr/local/bin/dns-failover-check.sh`,
+`/etc/systemd/system/` and (optionally) `/etc/dns-failover.conf`.
 
 ## 60-second health check
 
 On any workstation:
 
 ```sh
-dig @192.168.8.8 doubleclick.net +short +timeout=2 +tries=1   # 0.0.0.0 = filtering works
-dig doubleclick.net +short                                    # via the local resolver
-resolvectl status | sed -n '1,12p'                            # what the host really uses
+dig @192.168.8.8 doubleclick.net +short +tries=1   # 0.0.0.0 = filtering works
+dig doubleclick.net +short                         # via the local resolver
+resolvectl dns <iface>                             # .8.8 alone when promoted
+sudo /usr/local/bin/dns-failover-check.sh --check   # what the unit would choose
 ```
 
-If the second line returns a real IP while the first returns `0.0.0.0`, the
-host is bypassing Pi-hole — the normal state after a reinstall.
+If the second line returns a real IP, that host is on the unfiltered floor —
+either the unit is not installed/running, or Pi-hole is genuinely down (the
+`--check` output distinguishes the two).

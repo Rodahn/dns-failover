@@ -1,0 +1,34 @@
+# /etc/dns-failover.conf — optional overrides for dns-failover-check.sh
+#
+# Candidates are tried in order; the first one that answers its probe with the
+# expected answer wins. Format: "ip|probe-name|expected-answer"
+#   - the probe name must be resolvable BY THAT SERVER
+#   - expected-answer "any" accepts any non-empty answer (for a server that
+#     cannot be authoritative for a LAN name)
+#
+# Default (used when this file is absent):
+#   CANDIDATES=(
+#       "192.168.8.8|freya.lan.bastionestate.com|192.168.8.8"   # Pi-hole, filtered
+#       "192.168.8.2|freya.lan.bastionestate.com|192.168.8.8"   # Unbound, unfiltered
+#   )
+#
+# To add a last-resort public resolver, uncomment the third line. It cannot
+# answer the LAN name, so it must probe a public name and accept any answer:
+#   "9.9.9.9|example.com|any"
+#
+# Keep the LAN name first: Pi-hole forwards lan.bastionestate.com to Unbound, so
+# a .lan probe proves both services are alive, which is what clients need.
+
+CANDIDATES=(
+    "192.168.8.8|freya.lan.bastionestate.com|192.168.8.8"
+    "192.168.8.2|freya.lan.bastionestate.com|192.168.8.8"
+)
+
+# Per-attempt DNS timeout (seconds) and number of attempts. Keep both small:
+# the timer runs every 30 s and a dead server should not hold the run open.
+TIMEOUT=1
+TRIES=1
+
+# Optional: force the interface instead of deriving it from the route to the
+# first candidate. Leave unset on DHCP/NetworkManager hosts.
+# IFACE=enp7s0

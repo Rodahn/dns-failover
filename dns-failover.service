@@ -1,10 +1,13 @@
 [Unit]
-Description=DNS Failover Monitor (Pi-hole to Authority)
-After=network-online.target
+Description=DNS failover (promote the filtering resolver, fall back when it dies)
+Documentation=https://github.com/Rodahn/dns-failover
+After=network-online.target systemd-resolved.service
 Wants=network-online.target
+Requires=systemd-resolved.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/dns-failover-check.sh
+StateDirectory=dns-failover
 StandardOutput=journal
 StandardError=journal

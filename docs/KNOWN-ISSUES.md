@@ -6,6 +6,14 @@ success while doing nothing, or cannot work at all on the current baseline.
 
 Line numbers refer to `dns-failover-check.sh` as committed.
 
+**Status:** this list describes the **v1** script (2026-04). It is kept as the
+record of why v2 exists — v1 is preserved verbatim in `PROVENANCE.md`. v2 fixes
+issues 1, 2, 3, 5, 6, 7, 8, 9, 10, 11 and 12 (per-link target, answer
+validation, reconcile, state path, locking, no `systemd-resolved` restart,
+interface discovery). Still open in v2: 4 (the probe still depends on Unbound —
+accepted by design, see `ARCHITECTURE.md` §3), 13 (no alerting), 14 (no version
+stamp), 15 (informational).
+
 ---
 
 ## 1. Critical — `sed` silently matches nothing unless `DNS=` is uncommented

@@ -49,50 +49,67 @@ central defect of the shipped script — see `KNOWN-ISSUES.md` 1–2.
 The conclusion that shaped this project: **probe the service, not the address**,
 and apply the result explicitly rather than hoping the resolver notices.
 
-## 2. Behaviour
+## 2. Behaviour (v2, the shipped script)
+
+Policy, in two sentences: **DHCP advertises the last-resort resolver** (`.8.2`,
+unfiltered but co-resident with the gateway), and **this unit promotes a host to
+the filtering resolver** (`.8.8`) while that resolver answers a real query —
+demoting it again when it does not. Losing the unit therefore costs filtering,
+not DNS. Losing both resolvers means the gateway is gone.
+
+Candidates are tried in order (defaults; overridable in
+`/etc/dns-failover.conf`):
 
 ```
-probe: dig @192.168.8.8 <probe-name>   →  answer valid?  ── yes ──► state=up
-                                                          └ no ───► state=down
-
-state changed?  no  → do nothing
-                yes → up   : set resolver to 192.168.8.8, flush cache, log
-                    → down : set resolver to 192.168.8.2, flush cache, log
+192.168.8.8 | freya.lan.bastionestate.com | 192.168.8.8   # filtered
+192.168.8.2 | freya.lan.bastionestate.com | 192.168.8.8   # unfiltered floor
+# 9.9.9.9   | example.com                  | any           # opt-in last resort
 ```
 
-The state machine only has two states; the file `/var/run/dns-failover.state`
-(v1) exists solely to avoid rewriting config on every 30 s tick.
+Each run:
 
-Latency budget: one probe (`+timeout=2`, default `+tries=3` → up to ~6 s) plus
-up to 30 s timer interval. Worst case ≈ 36 s before a host stops using a dead
-Pi-hole.
+1. find the interface carrying the route to the first candidate (a VPN default
+   route must not be chosen);
+2. probe the candidates in order — the first one whose answer **matches the
+   expected value** wins; a reply alone is not enough;
+3. read what the link is actually using (`resolvectl dns <iface>`);
+4. if it differs, set it to the single winner with `resolvectl dns`, flush
+   caches, and read it back;
+5. if nothing answers, change nothing and exit 2.
+
+Because step 3 compares desired against actual on every run, a DHCP renewal that
+resets the link's DNS is corrected on the next tick. The state file
+(`/var/lib/dns-failover/state`) is for logging transitions, not for deciding.
+Nothing edits configuration files and nothing restarts `systemd-resolved`.
+
+Latency budget: two probes at `+timeout=1 +tries=1` (≈2 s worst case) plus up to
+one 30 s timer interval — about 32 s before a host stops resolving through a dead
+Pi-hole, and about the same to come back.
 
 ## 3. Failure taxonomy
 
-| # | Failure | Symptom | Does an address check see it? | Does a real query see it? | Correct response |
+| # | Failure | Symptom | Does an address check see it? | Does a real query see it? | What v2 does |
 |---|---|---|---|---|---|
-| 1 | `pihole` container stopped / crashed | Port 53 refused; everything else on `.8.8` fine | **No** | **Yes** (connection refused, `dig` rc 9) | fail over to `.8.2` |
-| 2 | Pi-hole up, Unbound `.8.2` down | `.lan` names fail; internet names still resolve via Pi-hole's Cloudflare upstreams | No | `.lan` probe fails, internet probe passes | **do not** fail over to `.8.2`; it is the dead one (v1 does exactly this) |
-| 3 | Pi-hole up, Cloudflare upstreams unreachable, Unbound fine | Internet names resolve via `.8.2`; mostly invisible | No | No | nothing |
-| 4 | Unbound `.8.2` down and Pi-hole also down | All DNS fails | n/a | Yes | nothing to switch to; fix Unbound |
-| 5 | TrueNAS `.8.8` down entirely | Nothing answers on `.8.8` | **Yes** | Yes | fail over to `.8.2` |
-| 6 | Pi-hole answering `SERVFAIL` (broken DB/upstream) | Lookups fail but the server replies | No | **Not with v1** (`dig` rc 0) | fail over to `.8.2` |
+| 1 | `pihole` container stopped / crashed | Port 53 refused; everything else on `.8.8` fine | **No** | **Yes** (connection refused, `dig` rc 9) | demote to `.8.2` |
+| 2 | Pi-hole up, Unbound `.8.2` down | `.lan` names fail; internet names still resolve via Pi-hole's Cloudflare upstreams | No | `.lan` probe fails on both candidates | change nothing — host stays on `.8.8` and the internet keeps resolving via Cloudflare |
+| 3 | Pi-hole up, Cloudflare upstreams unreachable, Unbound fine | Internet names resolve via `.8.2`; mostly invisible | No | Not by a `.lan` probe | change nothing |
+| 4 | Unbound `.8.2` down and Pi-hole also down | All DNS fails | n/a | Yes | change nothing, exit 2 (nothing to switch to) |
+| 5 | TrueNAS `.8.8` down entirely | Nothing answers on `.8.8` | **Yes** | Yes | demote to `.8.2` |
+| 6 | Pi-hole answering `SERVFAIL` (broken DB/upstream) | Lookups fail but the server replies | No | **Yes** — v2 validates the answer, not the exit status | demote to `.8.2` |
 | 7 | Workstation network down | Nothing works | n/a | n/a | not this tool's job |
 
 **Accepted assumption (stated by the operator, 2026-12-01):** Unbound is
 co-resident with the default gateway, so "Unbound down while the WAN gateway is
 up" is not an expected state, and clients are blind by design when Unbound is
-down — the fallback is not meant to rescue that case. That is what makes a
-`.lan` probe acceptable. The residual is case 2: if Unbound does die, v1 moves a
-host from a Pi-hole that can still resolve the internet (via Cloudflare) to an
-address that resolves nothing, i.e. the failover makes that outage worse. Low
-likelihood, wrong direction; a Pi-hole-local probe name removes it.
+down — the fallback is not meant to rescue that case. A `.lan` probe is therefore
+acceptable, and the "change nothing" outcome in case 2 is the right one: the host
+stays on a Pi-hole that still resolves the internet.
 
-Case 2 is why the *choice of probe name* matters and why the shipped probe
-(`freya.lan.bastionestate.com`, a name Pi-hole does not hold locally and forwards
-to Unbound) conflates two failures: it reports "Pi-hole down" when the authority
-is down, and then switches the host to the authority that is already broken. See
-`KNOWN-ISSUES.md` 4.
+The probe (`freya.lan.bastionestate.com`) is forwarded by Pi-hole to Unbound, so
+it tests both resolvers together. That is deliberate under this assumption: the
+question being answered is "can this server resolve names a client actually
+uses", not "is the dnsmasq process alive". `KNOWN-ISSUES.md` 4 records the
+alternative (a Pi-hole-local record) and why v2 does not need it yet.
 
 ## 4. Design decisions
 
@@ -108,16 +125,15 @@ The failure this exists for (container on a live host) is invisible to address
 checks. A probe must complete a real transaction and validate the *answer*, not
 just the exit status.
 
-**ADR-003 — Edge-triggered state, two states only.**
-Avoids rewriting config 2,880 times a day. `STATE_FILE` records the last
-decision so only transitions are applied and logged.
-*Implementer's note:* edge-triggering alone is fragile — DHCP renewals, Network
-Manager reapplying its profile, or a reboot can silently restore the "wrong"
-server while the state file still says otherwise. A v2 should reconcile toward
-the desired state on every tick and use the state file only for transition
-logging (see `KNOWN-ISSUES.md` 5 and `DEPLOYMENT.md` §0).
+**ADR-003 — Reconcile every run; state is for logging.**
+v1 was edge-triggered, which is fragile: a DHCP renewal, a Network Manager
+reapply or a reboot can silently restore the "wrong" server while the state file
+still says otherwise. v2 therefore compares desired against actual on every tick
+and corrects the difference, with `/var/lib/dns-failover/state` used only to
+decide whether a transition is worth logging. Cost is one `resolvectl dns` read
+per 30 s; the switch itself only happens when the two disagree.
 
-**ADR-004 — Dual advertisement from DHCP; deterministic switch on the host.**
+**ADR-004 — DHCP advertises the floor; the unit promotes the filter.**
 Originally: advertise a single server (`.8.8`) so filtering is deterministic and
 failover is the unit's job. **Revised 2026-12-01:** the operator chose to
 advertise both servers (`192.168.8.8` primary, `192.168.8.2` secondary) so that
@@ -131,19 +147,30 @@ clients which cannot run this tool get a native fallback. Consequences, accepted
 * the unit remains what makes failover proactive and deterministic rather than
   stall-then-fall-through.
 
-**Revised again 2026-12-01 13:00, after measurement.** With the order corrected
-to `.8.8,192.168.8.2` on both hosts, Alexandria used `.8.8` (filtered) but
-Theophinia kept using `.8.2` (unfiltered) — and stayed there after
-`resolvectl flush-caches` and fresh queries. Same DHCP data, different choice.
-`8.8` is also ~58 ms/uncached query vs ~10 ms for `.8.2` (Pi-hole adds a hop to
-Unbound), which makes the unfiltered server the more attractive one to a resolver
-that tracks latency. Conclusion: **dual advertisement cannot guarantee
-filtering.** A single advertised server is the deterministic design, and the
-fallback belongs to this unit. That is the recommended end state, with the
-prerequisite that the unit is actually deployed and reconciles every run
-(ADR-003) — otherwise a single server means a hard outage instead of a silent
-bypass. Non-Linux clients then have no fallback; accepted given Pi-hole's
-uptime (NAS up 77 days, container `restart: always`).
+**Measured the same day, 13:00, order corrected to `.8.8,192.168.8.2`.** Alexandria
+used `.8.8` (filtered); Theophinia kept using `.8.2` (unfiltered) and stayed there
+after `resolvectl flush-caches` and fresh queries. Same DHCP data, different
+result. Uncached queries cost ~58 ms via `.8.8` vs ~10 ms via `.8.2` (Pi-hole
+forwards to Unbound, adding a hop), so a latency-aware resolver has a standing
+reason to prefer the unfiltered server. **Dual advertisement cannot guarantee
+filtering.**
+
+**Decided 2026-12-01 ~13:30 (final): DHCP advertises `.8.2` only, and the unit
+promotes.** `.8.2` is the always-working floor (co-resident with the gateway);
+the unit promotes a host to `.8.8` while that resolver answers. Consequences,
+chosen deliberately:
+
+* filtering is a **per-host capability**, not a LAN-wide guarantee — the four
+  workstations get it if the unit is installed, everything else stays unfiltered;
+* the failure mode of a missing or broken unit is *unfiltered*, never *no DNS*;
+* a single advertised server means no client-side drift to the fast unfiltered
+  resolver, which is what broke the dual-advertisement idea;
+* the candidate chain makes the policy literal and extensible (a public last
+  resort can be appended, but if `.8.2` is unreachable the gateway is gone and
+  nothing else will help);
+* phones, cameras and TVs migrate to their own VLANs, where this does not apply.
+
+Non-Linux clients therefore have no filtering and no fallback; accepted.
 
 **ADR-005 — Apply per link, not globally.**
 Because link DNS from DHCP takes precedence over global `DNS=`, the working
@@ -152,31 +179,50 @@ edit, no `systemd-resolved` restart) or a NetworkManager `ipv4.dns` +
 `ipv4.ignore-auto-dns=yes` setting (persistent). The shipped v1 edits
 `/etc/systemd/resolved.conf`, which cannot win on these hosts. `resolvectl` is
 preferred for the switch because it does not disturb connections or the cache
-beyond an explicit `resolvectl flush-caches`.
+beyond an explicit `resolvectl flush-caches`. v2 does not use the NM variant: the
+floor is delivered by DHCP on purpose, so no per-host static DNS is configured.
 
 **ADR-006 — No third fallback by default.**
 If Pi-hole and Unbound are both down, the host keeps whatever it had and fails
 loudly. Adding `1.1.1.1` would keep the internet working but silently bypass
 both the filter and local authority, and would mask exactly the incident an
-operator needs to see. Available as an explicit opt-in.
+operator needs to see. The candidate chain makes it a one-line opt-in
+(`dns-failover.conf.example`) for anyone who disagrees, at the cost of local
+names.
 
 **ADR-007 — 30 s timer, oneshot service.**
 A timer rather than a daemon: no long-running process, survives upgrades,
 logs to the journal, trivial to disable. Same-unit execution serialises runs, so
 overlapping probes are not a concern (manual runs are — see `KNOWN-ISSUES.md` 7).
 
-## 5. What v2 needs to change (summary)
+## 5. v2 as shipped
 
-| Area | v1 | Required |
+| Area | v1 (historical) | v2 (in this repo) |
 |---|---|---|
-| Target of the switch | `sed` on global `DNS=` in `resolved.conf` | `resolvectl dns <iface> <server>` on the default-route link |
-| Decision | edge-triggered only | level-triggered reconcile + state file for logging |
-| Probe | `dig` exit code, name resolved via Unbound | validated answer for a name Pi-hole answers itself |
-| Interface | hard-coded assumptions | resolve the default-route interface per run |
-| State | `/var/run` (tmpfs) | `/var/lib/dns-failover/state` |
-| Failure modes | none | `--dry-run`, `--check`, `flock`, post-switch verification, optional alert |
+| Target of the switch | `sed` on global `DNS=` in `resolved.conf` | `resolvectl dns <iface> <server>` on the link carrying the route to the first candidate |
+| Decision | edge-triggered, two states | reconcile every run; state file only for logging |
+| Policy | up/down | ordered candidate chain (`.8.8` → `.8.2` → optional public) |
+| Probe | `dig` exit code only, name resolved via Unbound | answer must **match the expected address**; a reply is not enough |
+| Interface | assumed | derived per run from the routing table (`IFACE` can force it) |
+| State | `/var/run` (tmpfs) | `/var/lib/dns-failover/state` (`StateDirectory=`) |
+| Modes | none | `--check`, `--dry-run` (both change nothing) |
+| Concurrency | none | `flock` |
+| Verify-after | none | `resolvectl dns` read-back + a stubbed lookup warning |
+| Failure exit | 0 regardless | 2 when nothing answers, 3 when a change cannot be applied |
 
-The interface names, per host, are:
+Components in the repo:
+
+```
+dns-failover-check.sh        the logic (v2)
+dns-failover.conf.example    candidate chain and timeouts (/etc/dns-failover.conf)
+dns-failover.service         oneshot, StateDirectory=dns-failover
+dns-failover.timer           30 s
+```
+
+Still open, deliberately: alerting on transition (issue 13), a version/build
+stamp (issue 14), and installation on the four workstations (DEPLOYMENT).
+
+Interface names per host, for reference — v2 does **not** use this table:
 
 | Host | IP | Interface |
 |---|---|---|
@@ -185,8 +231,7 @@ The interface names, per host, are:
 | Jacinda | 192.168.8.155 | `enp6s0` |
 | Ferrias | 192.168.8.100 | `enp0s31f6` |
 
-(Interfaces from `agent_resources` host records, verified 2026-12-01; a v2
-should not depend on this table — it should ask the routing table.)
+(from `agent_resources` host records, verified 2026-12-01)
 
 ## 6. Related components (facts, verified 2026-12-01)
 
@@ -199,7 +244,7 @@ should not depend on this table — it should ask the routing table.)
 | Pi-hole local DNS | none — `hosts/custom.list` has no entries, so every `.lan` name is answered by Unbound, not by Pi-hole |
 | Blocklists | `gravity.db` 4.9 MB, refreshed 2026-11-29; test `doubleclick.net` → `0.0.0.0` |
 | Unbound | `192.168.8.2`, version `unbound 1.25.1`; authoritative for `lan.bastionestate.com` |
-| DHCP | Kea on OPNsense 26.1.11, two subnets: `192.168.8.0/24` (id 1, pool `.12-.240`, lease 4000 s) and `192.168.2.0/24` (id 2). DNS option is per subnet in `option_data.domain_name_servers`; autocollect is now **off** on the LAN subnet, value `192.168.8.2,192.168.8.8` as of 2026-12-01 12:35 AEDT (unfiltered first — see ADR-004). Two switch reservations (`es208gp-bedroom` `.127`, `es208gp-garage` `.108`) pin their own `.8.2`. |
+| DHCP | Kea on OPNsense 26.1.11, two subnets: `192.168.8.0/24` (id 1, pool `.12-.240`, lease 4000 s) and `192.168.2.0/24` (id 2). DNS option is per subnet in `option_data.domain_name_servers`; autocollect is **off** on the LAN subnet. Value `192.168.8.8,192.168.8.2` at 12:55 AEDT, to be reduced to `.8.2` only (ADR-004). Two switch reservations (`es208gp-bedroom` `.127`, `es208gp-garage` `.108`) pin their own `.8.2`. |
 | Kea control agent | `http://192.168.8.2:8050`, plain HTTP, **no authentication**, talks to `kea-dhcp4` over `/var/run/kea/kea4-ctrl-socket`. Runtime only: OPNsense regenerates `kea-dhcp4.conf` from `config.xml` on Apply. Recorded in `agent_resources` as `svc-kea-ctrl-agent`. |
 | Workstation resolver | `systemd-resolved` active, `/etc/resolv.conf` → stub `127.0.0.53`, link scopes from DHCP |
 | Firewall/network | see `agent_resources/data/hosts/host-opnsense.yaml`; anything requiring OPNsense changes is Tier 2 |
