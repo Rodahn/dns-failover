@@ -22,9 +22,16 @@ has died: Pi-hole is a container on a NAS that keeps answering on its IP, and
 | Does the shipped v1 script work on this baseline | **No** — it would log success and change nothing | [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md) issues 1–3 |
 
 So today: the project is **documented, not deployed**, and the fleet is running
-unfiltered. Restoring it is not a matter of re-copying the old unit — the v1
-mechanism is ineffective against DHCP-supplied per-link DNS. Read
-[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §0 before installing anything.
+unfiltered. Two separate things are missing and they should not be confused:
+
+1. **The filtering path** — DHCP hands out `.8.2`, so no client uses Pi-hole.
+   The clean fix is one change on OPNsense (`DEPLOYMENT.md` §2a: per-subnet DNS
+   option, untick *Auto collect option data*).
+2. **The failover path** — the v1 script cannot switch a DHCP-supplied link
+   server (issues 1–2), so installing it as-is restores nothing. It needs Track B
+   (per-link `resolvectl`) or Track A's per-host `ignore-auto-dns`.
+
+Read [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §0 before installing anything.
 
 ---
 

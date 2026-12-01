@@ -81,7 +81,7 @@ Measured `dig` exit codes on this LAN:
 address, is still "up". Fix: capture the answer and validate it
 (`[ "$(dig +short …)" = "$EXPECTED_IP" ]`), never the exit status alone.
 
-## 4. High — the probe name is resolved by the fallback server, not by Pi-hole
+## 4. Medium — the probe name is resolved by the fallback server, not by Pi-hole
 
 `TEST_DOMAIN="freya.lan.bastionestate.com"` is not in Pi-hole's local DNS
 (`hosts/custom.list` has no entries); Pi-hole forwards the whole
@@ -101,6 +101,13 @@ Fix: give the probe a name Pi-hole answers *itself* — e.g. a local A record in
 Pi-hole (`failover-probe.bastionestate.com → 192.168.8.8`) — and validate the
 returned address. That isolates the Pi-hole service from both Unbound and
 Cloudflare.
+
+Severity is medium rather than high because of an explicit design stance
+(2026-12-01): Unbound is co-resident with the WAN gateway, and clients are blind
+by design if it dies, so "Unbound down while the gateway is up" is not an
+expected state. The residual harm is confined to that unlikely case, where v1
+would move a host off a Pi-hole that still reaches the internet and onto the
+dead authority.
 
 ## 5. Medium — edge-triggered state can diverge from reality
 

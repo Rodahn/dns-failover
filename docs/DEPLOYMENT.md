@@ -24,6 +24,10 @@ Both tracks require a baseline decision (§2). Track A additionally makes the
 host dependent on the timer: with no link DNS, a stopped unit plus a dead
 Pi-hole means no DNS at all. Say so out loud before choosing it.
 
+Note that §2a (DHCP → `.8.8`) is worth doing **on its own**, independently of
+either track: it is the only change that restores filtering for clients that
+cannot run this tool, and it costs one subnet edit on the router.
+
 **Checkpoint first (Tier 2):** every change below touches DNS resolution on a
 remote host. Before starting, from Alexandria:
 
@@ -59,11 +63,57 @@ Today Kea advertises `192.168.8.2` to every client, so *nothing* uses Pi-hole.
 Options, in order of preference:
 
 **2a — Kea advertises `192.168.8.8` only (recommended).**
-OPNsense → Services → Kea DHCP → Kea DHCPv4 → *Settings* (global option data) and
-every LAN subnet that overrides it → `DNS servers` = `192.168.8.8`. Apply, then
-renew a lease (`sudo nmcli con up <profile>` or reboot) to confirm. Every client
-on the LAN — phones, TVs, consoles — gets filtering. Clients that cannot run
-this tool have **no** fallback if Pi-hole dies (ADR-004).
+
+There is **no global DNS field** in OPNsense's Kea plugin: option data is stored
+per subnet, and the LAN subnet has *Auto collect option data* ticked. That is why
+the DNS field is greyed out and why it always reads `192.168.8.2` — on every
+Apply, `KeaDhcpv4::setNodes()` overwrites `routers`, `domain-name-servers` and
+`ntp-servers` with the interface address whenever autocollect is on.
+
+GUI: **Services → Kea DHCP → Kea DHCPv4 → Subnets** tab → edit the
+`192.168.8.0/24` row:
+
+1. **DHCP option data** → untick **Auto collect option data** (the Routers /
+   DNS / NTP fields become editable).
+2. **DNS servers** → `192.168.8.8` (type it and press Enter; it is a token
+   field, `allownew` is on).
+3. **Routers (gateway)** → `192.168.8.2` — **required**. With autocollect off,
+   an empty routers field means clients get **no default gateway**.
+4. **NTP servers** → `192.168.8.2` (autocollect was supplying it).
+5. Leave **Domain name** (`lan.bastionestate.com`) and **Domain search**
+   (`lan,lan.bastionestate.com`) as they are.
+6. Save, then **Apply** at the top of the page.
+
+CLI equivalent (root, Tier 2, after a config backup):
+
+```sh
+configctl template reload OPNsense/Kea && configctl kea restart
+```
+
+Verify on the router:
+
+```sh
+grep -A3 domain-name-servers /usr/local/etc/kea/kea-dhcp4.conf   # 192.168.8.8 for 192.168.8.0/24
+configctl -s kea-dhcp status                                     # or: pluginctl -s kea-dhcp status
+```
+
+Two reservations carry their **own** option data and will keep `.8.2` regardless
+of the subnet: `es208gp-bedroom` (192.168.8.127) and `es208gp-garage`
+(192.168.8.108). They are managed switches; leaving them on `.8.2` is harmless,
+but if you want them to follow the subnet, clear *DNS servers* in their
+reservation (Kea → Kea DHCPv4 → Reservations) rather than duplicating the value.
+
+Clients adopt it on their next DISCOVER, or at T1/T2 of the current lease —
+`valid-lifetime` is 4000 s, so up to ~33 min on a plain renewal. To force it on
+a desktop: `sudo nmcli con up <profile>` (brief re-DHCP).
+
+Caveat: with autocollect off, a future change to the router's LAN address no
+longer propagates into DHCP option data; update that subnet by hand.
+
+Effect: filtering returns fleet-wide (phones, TVs, consoles included) **without
+touching the workstations**. It does not by itself restore failover — the unit
+still cannot switch a DHCP-supplied link server (issue 2), so Track B (or
+Track A's per-host `ignore-auto-dns`) is still needed for that.
 
 **2b — Kea advertises `192.168.8.8, 192.168.8.2`.**
 Dumb clients fall back natively at the cost of non-deterministic server choice

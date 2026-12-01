@@ -22,6 +22,12 @@ which is not the same as when it stops *answering on the network*:
 * `.8.8` is the NAS itself. If the `pihole` container dies, the address still
   replies to ICMP, still accepts TCP on other ports, and still serves its web UI.
   Any address-level liveness test ("can I reach the host") says healthy.
+* DNS is advertised **per subnet**: Kea stores it in
+  `subnet4.option_data.domain_name_servers`, and while `option_data_autocollect`
+  is set (as it is on every subnet here) OPNsense overwrites it with the subnet's
+  interface address on each Apply (`KeaDhcpv4::setNodes()`). There is therefore no
+  global DNS field in the GUI, and why the LAN subnet reads `.8.2`. See
+  `DEPLOYMENT.md` §2a for the change that makes it `.8.8`.
 * `systemd-resolved` does not run an independent health probe. It tracks whether
   DNS transactions to a link's servers succeed, and only rotates to *another
   configured server* when one fails or is refused.
@@ -66,18 +72,27 @@ Pi-hole.
 | # | Failure | Symptom | Does an address check see it? | Does a real query see it? | Correct response |
 |---|---|---|---|---|---|
 | 1 | `pihole` container stopped / crashed | Port 53 refused; everything else on `.8.8` fine | **No** | **Yes** (connection refused, `dig` rc 9) | fail over to `.8.2` |
-| 2 | Pi-hole up, upstream Unbound `.8.2` down | Internet names still resolve (Cloudflare upstreams); `*.lan.bastionestate.com` fails | No | Depends on probe name — a `.lan` probe fails, an internet probe passes | **do not** fail over to `.8.2`; it is the dead one |
+| 2 | Pi-hole up, Unbound `.8.2` down | `.lan` names fail; internet names still resolve via Pi-hole's Cloudflare upstreams | No | `.lan` probe fails, internet probe passes | **do not** fail over to `.8.2`; it is the dead one (v1 does exactly this) |
 | 3 | Pi-hole up, Cloudflare upstreams unreachable, Unbound fine | Internet names resolve via `.8.2`; mostly invisible | No | No | nothing |
-| 4 | Unbound `.8.2` down, Pi-hole fine | LAN names fail everywhere; internet fine | No | Only for a `.lan` probe | nothing (failing over would make it worse) |
+| 4 | Unbound `.8.2` down and Pi-hole also down | All DNS fails | n/a | Yes | nothing to switch to; fix Unbound |
 | 5 | TrueNAS `.8.8` down entirely | Nothing answers on `.8.8` | **Yes** | Yes | fail over to `.8.2` |
 | 6 | Pi-hole answering `SERVFAIL` (broken DB/upstream) | Lookups fail but the server replies | No | **Not with v1** (`dig` rc 0) | fail over to `.8.2` |
 | 7 | Workstation network down | Nothing works | n/a | n/a | not this tool's job |
 
-Cases 2 and 4 are why the *choice of probe name* matters and why the shipped
-probe (`freya.lan.bastionestate.com`, a name Pi-hole does not hold locally and
-forwards to Unbound) conflates two failures: it reports "Pi-hole down" when the
-authority is down, and would then switch the host to the authority that is
-already broken. See `KNOWN-ISSUES.md` 4.
+**Accepted assumption (stated by the operator, 2026-12-01):** Unbound is
+co-resident with the default gateway, so "Unbound down while the WAN gateway is
+up" is not an expected state, and clients are blind by design when Unbound is
+down — the fallback is not meant to rescue that case. That is what makes a
+`.lan` probe acceptable. The residual is case 2: if Unbound does die, v1 moves a
+host from a Pi-hole that can still resolve the internet (via Cloudflare) to an
+address that resolves nothing, i.e. the failover makes that outage worse. Low
+likelihood, wrong direction; a Pi-hole-local probe name removes it.
+
+Case 2 is why the *choice of probe name* matters and why the shipped probe
+(`freya.lan.bastionestate.com`, a name Pi-hole does not hold locally and forwards
+to Unbound) conflates two failures: it reports "Pi-hole down" when the authority
+is down, and then switches the host to the authority that is already broken. See
+`KNOWN-ISSUES.md` 4.
 
 ## 4. Design decisions
 
@@ -164,7 +179,7 @@ should not depend on this table — it should ask the routing table.)
 | Pi-hole local DNS | none — `hosts/custom.list` has no entries, so every `.lan` name is answered by Unbound, not by Pi-hole |
 | Blocklists | `gravity.db` 4.9 MB, refreshed 2026-11-29; test `doubleclick.net` → `0.0.0.0` |
 | Unbound | `192.168.8.2`, version `unbound 1.25.1`; authoritative for `lan.bastionestate.com` |
-| DHCP | Kea on OPNsense; `domain-name-servers = 192.168.8.2` in global option data and per-subnet overrides in `/usr/local/etc/kea/kea-dhcp4.conf` |
+| DHCP | Kea on OPNsense 26.1.11, two subnets: `192.168.8.0/24` → DNS `.8.2`, `192.168.2.0/24` → `192.168.2.241`; every subnet has `option_data_autocollect` set, so OPNsense substitutes the subnet's interface address on each Apply. Two switch reservations (`es208gp-bedroom` `.127`, `es208gp-garage` `.108`) carry their own option data pinning `.8.2`. |
 | Workstation resolver | `systemd-resolved` active, `/etc/resolv.conf` → stub `127.0.0.53`, link scopes from DHCP |
 | Firewall/network | see `agent_resources/data/hosts/host-opnsense.yaml`; anything requiring OPNsense changes is Tier 2 |
 
