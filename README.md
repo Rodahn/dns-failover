@@ -17,18 +17,20 @@ has died: Pi-hole is a container on a NAS that keeps answering on its IP, and
 | Fact | Value | How it was checked |
 |---|---|---|
 | Unit/timer installed on the four workstations | **No** — not restored after the Ubuntu 26.04 reinstalls | `systemctl is-enabled dns-failover.timer` on Alexandria + Theophinia (`not-found`); Jacinda/Ferrias asleep, not yet checked |
-| DNS servers advertised by DHCP | `192.168.8.2` **then** `192.168.8.8` (both, unfiltered first) | Kea `subnet4.option_data.domain_name_servers` in `/conf/config.xml` and the generated `kea-dhcp4.conf`; confirmed in a lease on Alexandria |
-| DNS server the host actually queries | `.8.2` — `systemd-resolved` takes the first server as its current one | `resolvectl status` on Alexandria after `nmcli con up`: `Current DNS Server: 192.168.8.2`, `DNS Servers: 192.168.8.2 192.168.8.8` |
-| Filtering in effect anywhere on the LAN | **No** — `doubleclick.net` still resolves to a real address on Alexandria | `dig doubleclick.net +short` |
+| DNS servers advertised by DHCP | `192.168.8.8` then `192.168.8.2` (correct order since 12:55 AEDT) | `domain_name_servers` in `/conf/config.xml` and the generated `kea-dhcp4.conf` |
+| Which server a host actually uses | **Not deterministic.** Alexandria: `.8.8` (filtered). Theophinia: `.8.2` (unfiltered), unchanged after `resolvectl flush-caches` | `resolvectl status` + `dig doubleclick.net` on both, 2026-12-01 ~13:00 |
+| Filtering in effect | **Host-dependent** — works on Alexandria, not on Theophinia | same |
 | Does the shipped v1 script work on this baseline | **No** — it would log success and change nothing | [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md) issues 1–3 |
 
-So today: the project is **documented, not deployed**, and the fleet is running
-unfiltered. Two separate things are missing and they should not be confused:
+So today: the reinstall is behind us but the fleet is still not reliably
+filtered, for two separate reasons:
 
-1. **The filtering path** — DHCP now advertises `.8.8`, but stored **second**, so
-   `systemd-resolved` (and most clients) use `.8.2` first and filtering stays
-   bypassed. Reordering that list is the remaining one-line fix
-   (`DEPLOYMENT.md` §2a).
+1. **The filtering path** — advertising both servers does not guarantee the
+   filtered one is used: identical DHCP data, yet `systemd-resolved` picks and
+   keeps a server of its own choosing (and the unfiltered one is ~5× faster, so
+   it is an attractive choice). A single advertised server is the only
+   deterministic answer — see ADR-004 in
+   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 2. **The failover path** — the v1 script cannot switch a DHCP-supplied link
    server (issues 1–2), so installing it as-is restores nothing. It needs Track B
    (per-link `resolvectl`) or Track A's per-host `ignore-auto-dns`.

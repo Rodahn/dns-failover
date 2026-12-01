@@ -131,8 +131,19 @@ clients which cannot run this tool get a native fallback. Consequences, accepted
 * the unit remains what makes failover proactive and deterministic rather than
   stall-then-fall-through.
 
-Non-Linux clients get fallback only, no health check — which is the point of
-advertising both.
+**Revised again 2026-12-01 13:00, after measurement.** With the order corrected
+to `.8.8,192.168.8.2` on both hosts, Alexandria used `.8.8` (filtered) but
+Theophinia kept using `.8.2` (unfiltered) — and stayed there after
+`resolvectl flush-caches` and fresh queries. Same DHCP data, different choice.
+`8.8` is also ~58 ms/uncached query vs ~10 ms for `.8.2` (Pi-hole adds a hop to
+Unbound), which makes the unfiltered server the more attractive one to a resolver
+that tracks latency. Conclusion: **dual advertisement cannot guarantee
+filtering.** A single advertised server is the deterministic design, and the
+fallback belongs to this unit. That is the recommended end state, with the
+prerequisite that the unit is actually deployed and reconciles every run
+(ADR-003) — otherwise a single server means a hard outage instead of a silent
+bypass. Non-Linux clients then have no fallback; accepted given Pi-hole's
+uptime (NAS up 77 days, container `restart: always`).
 
 **ADR-005 — Apply per link, not globally.**
 Because link DNS from DHCP takes precedence over global `DNS=`, the working

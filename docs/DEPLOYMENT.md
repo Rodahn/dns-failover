@@ -59,8 +59,11 @@ still want your SSH session back.
 
 ## 2. Choose the DNS baseline (Tier 2 — changes the whole LAN)
 
-Today Kea advertises `192.168.8.2` to every client, so *nothing* uses Pi-hole.
-Options, in order of preference:
+Since 2026-12-01 12:55 Kea advertises `192.168.8.8,192.168.8.2` on
+`192.168.8.0/24` (autocollect off). That is option 2b below, and it has been
+measured to be **not deterministic**: see the note at the end of 2b.
+
+Options, in order of preference for a deterministic result:
 
 **2a — Kea advertises `192.168.8.8` only (recommended).**
 
@@ -126,10 +129,11 @@ a desktop: `sudo nmcli con up <profile>` (brief re-DHCP).
 Caveat: with autocollect off, a future change to the router's LAN address no
 longer propagates into DHCP option data; update that subnet by hand.
 
-Effect: filtering returns fleet-wide (phones, TVs, consoles included) **without
-touching the workstations**. It does not by itself restore failover — the unit
-still cannot switch a DHCP-supplied link server (issue 2), so Track B (or
-Track A's per-host `ignore-auto-dns`) is still needed for that.
+Effect: with a *single* `.8.8`, filtering returns fleet-wide (phones, TVs,
+consoles included) **without touching the workstations**, and the failover unit
+(not the DHCP list) becomes the only fallback. It does not by itself restore
+failover — the unit still cannot switch a DHCP-supplied link server (issue 2),
+so Track B (or Track A's per-host `ignore-auto-dns`) is still needed for that.
 
 **2b — Kea advertises both, filtered first (`.8.8, .8.2`) — chosen 2026-12-01.**
 Currently stored the other way round (`.8.2, .8.8`), so this is the state to fix,
@@ -147,6 +151,22 @@ It is a reasonable belt-and-braces for clients that cannot run this tool, but it
 is *not* the deterministic failover this project exists for: with the filter
 first, a dead Pi-hole means every lookup stalls before falling through, and the
 unit is still what makes the switch clean (Track B).
+
+**Measured, 2026-12-01 13:00** — order corrected to `.8.8,192.168.8.2` on both
+hosts and DNS renewed:
+
+| Host | `Current DNS Server` | `dig doubleclick.net` |
+|---|---|---|
+| Alexandria | `192.168.8.8` | `0.0.0.0` (filtered) |
+| Theophinia | `192.168.8.2` | real address (unfiltered), unchanged after `resolvectl flush-caches` |
+
+Same DHCP data, different result, and it persists. Uncached query cost measured
+on Theophinia: ~58 ms via `.8.8` vs ~10 ms via `.8.2` (Pi-hole forwards to
+Unbound, so it is inherently slower) — a resolver that tracks latency has a
+reason to prefer the unfiltered server. **Do not rely on dual advertisement for
+filtering.** Prefer a single `.8.8` (2a) once the unit is deployed; keep 2b only
+if native fallback for non-Linux clients matters more than host-dependent
+filtering.
 
 **2c — leave the unfiltered server only (`192.168.8.2`).** No filtering anywhere;
 this project is then pointless. Listed so the option is visible, not recommended.

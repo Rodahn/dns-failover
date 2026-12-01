@@ -178,6 +178,7 @@ in advance.
 
 | Symptom | Most likely | Check | Action |
 |---|---|---|---|
+| Ads reappear on **one** host while another is still filtered | that host's `resolved` chose the second (unfiltered) server from the DHCP list | `resolvectl status` on that host | `sudo systemctl restart systemd-resolved` or `sudo nmcli con up <profile>` resets the choice temporarily; the durable fix is a single advertised server (DEPLOYMENT §2a) |
 | Ads reappear; `dig doubleclick.net` returns a real IP | host on `.8.2` | `resolvectl status`, `/run/dns-failover.state`, journal | if Pi-hole is healthy, restore `.8.8` (restart resolved on Track A; let v2 reconcile). If state says `down`, Pi-hole is genuinely down — §4 next row |
 | One host cannot resolve anything; others fine | that host's resolver | `resolvectl status`, `resolvectl dns` | emergency: `sudo resolvectl dns <iface> 192.168.8.2 && sudo resolvectl flush-caches`; then investigate |
 | `dig @192.168.8.8` → connection refused | `pihole` container stopped | `docker ps` on TrueNAS | `docker start pihole` (Tier 2); the unit recovers on its own within 30 s |
