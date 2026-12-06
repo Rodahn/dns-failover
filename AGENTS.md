@@ -1,3 +1,16 @@
+---
+title: "AGENTS.md — operating manual for agents on `dns-failover`"
+project: dns-failover
+type: note
+status: draft
+created: 2026-12-01
+updated: 2026-12-01
+author: [opencode]
+source: ai-agent
+original_path: "AGENTS.md"
+needs_review: true
+---
+
 # AGENTS.md — operating manual for agents on `dns-failover`
 
 Read this before touching anything. It tells you what this repo is, what is

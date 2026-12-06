@@ -1,3 +1,16 @@
+---
+title: "PROVENANCE — original project write-up"
+project: dns-failover
+type: spec
+status: draft
+created: 2026-12-01
+updated: 2026-12-01
+author: [opencode]
+source: ai-agent
+original_path: "docs/PROVENANCE.md"
+needs_review: true
+---
+
 # PROVENANCE — original project write-up
 
 This is the original `readme.md` from the first commit (2026-04-14), preserved

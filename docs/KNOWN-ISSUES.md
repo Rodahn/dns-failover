@@ -1,3 +1,16 @@
+---
+title: "KNOWN-ISSUES — defects in the shipped v1 script"
+project: dns-failover
+type: spec
+status: draft
+created: 2026-12-01
+updated: 2026-12-01
+author: [opencode]
+source: ai-agent
+original_path: "docs/KNOWN-ISSUES.md"
+needs_review: true
+---
+
 # KNOWN-ISSUES — defects in the shipped v1 script
 
 Everything here was tested on `host-alexandria`, Ubuntu 26.04.1, on 2026-12-01.

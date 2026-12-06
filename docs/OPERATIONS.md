@@ -1,3 +1,16 @@
+---
+title: "OPERATIONS — runbook"
+project: dns-failover
+type: spec
+status: draft
+created: 2026-12-01
+updated: 2026-12-01
+author: [opencode]
+source: ai-agent
+original_path: "docs/OPERATIONS.md"
+needs_review: true
+---
+
 # OPERATIONS — runbook
 
 Day-to-day operation of the dns-failover unit on the four Ubuntu 26.04

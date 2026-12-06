@@ -1,3 +1,16 @@
+---
+title: "DEPLOYMENT — install, verify, roll back"
+project: dns-failover
+type: spec
+status: draft
+created: 2026-12-01
+updated: 2026-12-01
+author: [opencode]
+source: ai-agent
+original_path: "docs/DEPLOYMENT.md"
+needs_review: true
+---
+
 # DEPLOYMENT — install, verify, roll back
 
 Target hosts: the four Ubuntu 26.04 workstations. Verified 2026-12-01 unless

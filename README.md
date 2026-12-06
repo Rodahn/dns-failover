@@ -1,3 +1,16 @@
+---
+title: "dns-failover — Pi-hole health probe with explicit DNS failover"
+project: dns-failover
+type: readme
+status: draft
+created: 2026-12-01
+updated: 2026-12-01
+author: [opencode]
+source: ai-agent
+original_path: "README.md"
+needs_review: true
+---
+
 # dns-failover — Pi-hole health probe with explicit DNS failover
 
 A small systemd service + timer that probes the LAN's **filtering** resolver

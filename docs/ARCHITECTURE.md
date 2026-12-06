@@ -1,3 +1,16 @@
+---
+title: "ARCHITECTURE — dns-failover"
+project: dns-failover
+type: spec
+status: draft
+created: 2026-12-01
+updated: 2026-12-01
+author: [opencode]
+source: ai-agent
+original_path: "docs/ARCHITECTURE.md"
+needs_review: true
+---
+
 # ARCHITECTURE — dns-failover
 
 All facts in this document were verified on 2026-12-01 from `host-alexandria`
