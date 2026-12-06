@@ -1,7 +1,7 @@
 ---
 title: "AGENTS.md — operating manual for agents on `dns-failover`"
 project: dns-failover
-type: note
+type: policy
 status: draft
 created: 2026-12-01
 updated: 2026-12-01
